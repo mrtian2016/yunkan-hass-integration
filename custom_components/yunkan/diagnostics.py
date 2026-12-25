@@ -75,6 +75,19 @@ async def async_get_config_entry_diagnostics(
             "connected": coordinator.sse.connected,
             "last_message_age": coordinator.sse.last_message_age,
         },
+        "zones": {
+            "known": coordinator.zones.known,
+            "readable": coordinator.zones.readable,
+            "states": [
+                {
+                    "zone_id": zone.zone_id,
+                    "camera_id": zone.camera_id,
+                    "name": zone.name,
+                    "occupied": zone.occupied,
+                }
+                for zone in coordinator.zones.zones.values()
+            ],
+        },
         "camera_count": len(data.cameras),
         "cameras": [_redact(camera) for camera in data.cameras.values()],
     }

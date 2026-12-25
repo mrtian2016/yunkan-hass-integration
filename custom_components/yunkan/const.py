@@ -113,6 +113,7 @@ RECORD_MODE_OFF: Final = "disabled"
 # detection-feature switches and to resolve the per-camera switch states (a
 # per-camera override can only *disable* a feature that is enabled server-wide).
 API_SETTINGS_ALL: Final = "/api/settings/all"
+API_ZONES_STATUS: Final = "/api/automations/zones/status"
 API_SETTINGS_BULK: Final = "/api/settings/bulk"
 # Global detection-feature enable path, formatted with the feature key
 # (object/audio/face/plate/pose/gesture/package).

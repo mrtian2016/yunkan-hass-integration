@@ -13,6 +13,7 @@ import asyncio
 from dataclasses import dataclass, field
 from datetime import timedelta
 import logging
+import time
 from typing import Any
 
 from homeassistant.config_entries import ConfigEntry
@@ -26,6 +27,8 @@ from .api import (
     YunkanApiClient,
     YunkanAuthError,
     YunkanConnectionError,
+    YunkanForbiddenError,
+    YunkanProRequiredError,
     YunkanSetupRequiredError,
 )
 from .const import (
@@ -36,6 +39,7 @@ from .const import (
 )
 from .sse import YunkanSSEClient
 from .tracks import YunkanTracksClient
+from .zones import ZONE_STATE_EVENT, ZoneTracker
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -50,6 +54,11 @@ def signal_event(entry_id: str) -> str:
 def signal_tracks(entry_id: str) -> str:
     """Dispatcher signal fired when a camera's live occupancy changes."""
     return f"{DOMAIN}_{entry_id}_tracks"
+
+
+def signal_zones(entry_id: str) -> str:
+    """Dispatcher signal fired when a zone fills or empties."""
+    return f"{DOMAIN}_{entry_id}_zones"
 
 
 @dataclass
@@ -86,6 +95,18 @@ class YunkanData:
         return self.global_setting_bool(
             GLOBAL_FEATURE_SETTING_KEY.format(feature=feature),
             DETECTION_FEATURE_SWITCHES[feature][3],
+        )
+
+    def is_detecting_objects(self, camera_id: str) -> bool:
+        """Return whether object detection can currently see this camera.
+
+        While it cannot, "nothing there" is not an observation.
+        """
+        camera = self.cameras.get(camera_id, {})
+        return (
+            bool(camera.get("is_online", True))
+            and bool(camera.get("detection_enabled", True))
+            and self.should_expose_feature(camera_id, "object")
         )
 
     @property
@@ -139,6 +160,8 @@ class YunkanCoordinator(DataUpdateCoordinator[YunkanData]):
         # Per-category live object counts per camera (fed by live-tracks);
         # occupancy = count > 0.
         self.tracks_counts: dict[str, dict[str, int]] = {}
+        # Alert zones and their occupancy (polled list, states pushed by SSE).
+        self.zones = ZoneTracker()
         # Draft TTS message per camera, shared by the message text entity (writer)
         # and the Broadcast button (reader) so users can test voice broadcast.
         self.tts_messages: dict[str, str] = {}
@@ -241,7 +264,22 @@ class YunkanCoordinator(DataUpdateCoordinator[YunkanData]):
             _LOGGER.debug("settings poll failed (non-admin?): %s", err)
             data.global_settings = self.data.global_settings if self.data else {}
 
+        await self._async_update_zones()
         return data
+
+    async def _async_update_zones(self) -> None:
+        """Refresh the zone list and reconcile it with the pushed states."""
+        started = time.monotonic()
+        try:
+            rows = await self.client.async_zone_states()
+        except (YunkanForbiddenError, YunkanProRequiredError) as err:
+            _LOGGER.debug("zone states not available to this account: %s", err)
+            self.zones.poll_refused()
+        except Exception as err:  # noqa: BLE001 - best-effort, like the polls above
+            _LOGGER.debug("zone poll failed: %s", err)
+            self.zones.poll_failed()
+        else:
+            self.zones.apply_poll(rows, started)
 
     @callback
     def _handle_camera_set_change(self) -> None:
@@ -311,8 +349,24 @@ class YunkanCoordinator(DataUpdateCoordinator[YunkanData]):
         # Skip export-progress / non-detection frames without a camera event type.
         if not event.get("event_type"):
             return
+        if event["event_type"] == ZONE_STATE_EVENT:
+            # A state, not a detection: it must not trip the motion sensor or
+            # replace the camera's latest event (it also fires on *leaving*).
+            self._handle_zone_state(event)
+            return
         self.latest_events[camera_id] = event
         self._dispatch_event(event)
+
+    @callback
+    def _handle_zone_state(self, event: dict[str, Any]) -> None:
+        """Apply a pushed zone occupancy flip."""
+        if self.zones.apply_push(event, time.monotonic()):
+            async_dispatcher_send(self.hass, signal_zones(self.entry.entry_id))
+        elif self.zones.known and self.zones.readable and event.get("zone_name"):
+            # A zone drawn since the last poll: fetch the list now rather than
+            # up to 30 s from now. Not awaited, the stream must keep flowing.
+            # (A deleted zone also reports in one last time, without a name.)
+            self.hass.async_create_task(self.async_request_refresh())
 
     @callback
     def _dispatch_event(self, event: dict[str, Any]) -> None:

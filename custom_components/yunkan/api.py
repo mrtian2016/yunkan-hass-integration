@@ -61,6 +61,7 @@ from .const import (
     API_SSE_TICKET,
     API_SYSTEM_VERSION,
     API_TTS_BROADCAST,
+    API_ZONES_STATUS,
     LICENSE_REQUIRED_PREFIX,
     RESPONSE_CODE_OK,
 )
@@ -459,6 +460,20 @@ class YunkanApiClient:
         data = await self._request("GET", API_SETTINGS_ALL)
         values = data.get("values") if isinstance(data, dict) else None
         return values if isinstance(values, dict) else {}
+
+    async def async_zone_states(self) -> list[dict[str, Any]]:
+        """Return every alert zone with its occupancy (Pro + admin).
+
+        ``occupied`` is ``None`` when the server does not know, e.g. because
+        detection is not running on the camera.
+        """
+        data = await self._request("GET", API_ZONES_STATUS)
+        zones = data.get("zones") if isinstance(data, dict) else None
+        if not isinstance(zones, list):
+            # An empty list means "all zones were deleted"; never infer that
+            # from an answer that is not a list.
+            raise YunkanApiError("unexpected zone status response")
+        return zones
 
     async def async_update_settings(self, updates: dict[str, Any]) -> dict[str, Any]:
         """Bulk-update server settings by dot-path (admin).

@@ -6,6 +6,9 @@ sensors are driven by the real-time SSE stream: detection events are momentary,
 so each sensor latches ON on a matching event and auto-resets after a short
 delay, mirroring the server's MQTT-discovery behaviour.
 
+Each alert zone drawn on a camera gets an occupancy sensor of its own, created
+and removed as zones are drawn and deleted on the server.
+
 Category sensors exist only while the detection feature behind them is enabled
 (see feature_gate); the online and motion sensors are always present.
 """
@@ -22,6 +25,7 @@ from homeassistant.components.binary_sensor import (
     BinarySensorEntity,
 )
 from homeassistant.core import CALLBACK_TYPE, HomeAssistant, callback
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.event import async_call_later
@@ -34,7 +38,7 @@ from .const import (
     EVENT_CATEGORY_MAP,
     EVENT_OFF_DELAY,
 )
-from .coordinator import YunkanCoordinator, signal_event, signal_tracks
+from .coordinator import YunkanCoordinator, signal_event, signal_tracks, signal_zones
 from .event_utils import event_attributes
 from .entity import YunkanCameraEntity
 from .feature_gate import FeatureEntity, async_setup_feature_entities
@@ -68,6 +72,59 @@ async def async_setup_entry(
     async_setup_feature_entities(
         hass, entry, coordinator, async_add_entities, "binary_sensor", specs
     )
+    _async_setup_zone_sensors(hass, entry, coordinator, async_add_entities)
+
+
+@callback
+def _async_setup_zone_sensors(
+    hass: HomeAssistant,
+    entry: YunkanConfigEntry,
+    coordinator: YunkanCoordinator,
+    async_add_entities: AddEntitiesCallback,
+) -> None:
+    """Keep one occupancy sensor per alert zone, following the server's list."""
+    created: set[int] = set()
+    prefix = _zone_unique_id(entry.entry_id, "")
+
+    @callback
+    def _sync() -> None:
+        tracker = coordinator.zones
+        if not tracker.known:
+            return
+        # Only zones whose camera is present; a disabled camera's zones are
+        # neither added nor removed, matching the category sensors.
+        new = [
+            zone
+            for zone in tracker.zones.values()
+            if zone.zone_id not in created
+            and zone.camera_id in coordinator.data.cameras
+        ]
+        if new:
+            created.update(zone.zone_id for zone in new)
+            async_add_entities(
+                YunkanZoneSensor(coordinator, zone.camera_id, zone.zone_id)
+                for zone in new
+            )
+        # Ask the registry rather than `created`, so that zones deleted while
+        # Home Assistant was not running are cleaned up as well.
+        registry = er.async_get(hass)
+        for reg_entry in er.async_entries_for_config_entry(registry, entry.entry_id):
+            if reg_entry.domain != "binary_sensor":
+                continue
+            zone_id = reg_entry.unique_id.removeprefix(prefix)
+            if zone_id == reg_entry.unique_id or not zone_id.isdecimal():
+                continue
+            if int(zone_id) not in tracker.zones:
+                created.discard(int(zone_id))
+                registry.async_remove(reg_entry.entity_id)
+
+    _sync()
+    entry.async_on_unload(coordinator.async_add_listener(_sync))
+
+
+def _zone_unique_id(entry_id: str, zone_id: int | str) -> str:
+    """Return the unique id of a zone sensor (the server never reuses ids)."""
+    return f"{entry_id}_zone_{zone_id}"
 
 
 class YunkanOnlineSensor(YunkanCameraEntity, BinarySensorEntity):
@@ -238,3 +295,65 @@ class YunkanEventSensor(YunkanCameraEntity, BinarySensorEntity):
         if self._cancel_off is not None:
             self._cancel_off()
             self._cancel_off = None
+
+
+class YunkanZoneSensor(YunkanCameraEntity, BinarySensorEntity):
+    """Whether anything the zone looks for is inside it.
+
+    What counts is configured on the zone itself (its target types), so a zone
+    limited to people is a presence sensor. The state is unknown, never "clear",
+    while nothing is watching the camera.
+    """
+
+    _attr_device_class = BinarySensorDeviceClass.OCCUPANCY
+
+    def __init__(
+        self, coordinator: YunkanCoordinator, camera_id: str, zone_id: int
+    ) -> None:
+        """Initialise the sensor for one alert zone."""
+        super().__init__(coordinator, camera_id)
+        self._zone_id = zone_id
+        self._attr_unique_id = _zone_unique_id(self._entry_id, zone_id)
+        self._attr_extra_state_attributes = {"zone_id": zone_id}
+        self._sync_name()
+
+    @callback
+    def _sync_name(self) -> None:
+        """Follow the zone's name (a name set in Home Assistant still wins)."""
+        if zone := self.coordinator.zones.zones.get(self._zone_id):
+            self._attr_name = zone.name
+
+    @property
+    def available(self) -> bool:
+        """Available while the camera and the zone both exist."""
+        return super().available and self._zone_id in self.coordinator.zones.zones
+
+    @property
+    def is_on(self) -> bool | None:
+        """Return the zone's occupancy, or ``None`` when nobody is looking."""
+        zone = self.coordinator.zones.zones.get(self._zone_id)
+        if zone is None or not self.coordinator.data.is_detecting_objects(
+            self._camera_id
+        ):
+            return None
+        return zone.occupied
+
+    async def async_added_to_hass(self) -> None:
+        """Subscribe to pushed occupancy changes."""
+        await super().async_added_to_hass()
+        self.async_on_remove(
+            async_dispatcher_connect(
+                self.hass, signal_zones(self._entry_id), self._handle_zones
+            )
+        )
+
+    @callback
+    def _handle_zones(self) -> None:
+        """Write the state; Home Assistant drops writes that change nothing."""
+        self.async_write_ha_state()
+
+    @callback
+    def _handle_coordinator_update(self) -> None:
+        """Pick up a rename along with the polled state."""
+        self._sync_name()
+        super()._handle_coordinator_update()

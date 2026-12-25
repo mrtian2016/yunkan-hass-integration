@@ -24,6 +24,10 @@ server — the integration stores nothing but the connection details.
   (carrying the recognised name / licence plate / gesture as attributes) and
   stay on while the object is present (live tracking; gesture pulses only),
   plus a generic **Motion** and an **Online** sensor.
+- **Zone occupancy sensors** — one per *alert zone* you draw on a camera in
+  Yunkan, named after the zone ("Living room Sofa"). They change the moment
+  someone enters or leaves, and follow zones being drawn, renamed or deleted
+  without a reload. See [Presence by zone](#presence-by-zone).
 - **Object-count** sensors (live person / vehicle / animal / package counts) and
   **Recognised face** / **Recognised plate** / **Recognised gesture** sensors
   per camera.
@@ -185,7 +189,7 @@ is required, instead of failing silently.
 
 If you also use Yunkan's MQTT discovery, you'll get two sets of camera entities.
 This integration uses distinct entity IDs so nothing collides, but you may want
-to disable the MQTT-provided camera/event entities to avoid duplicates. The two
+to disable the MQTT-provided camera/event/zone entities to avoid duplicates. The two
 paths are independent and neither disables the other automatically.
 
 ## Services
@@ -225,6 +229,23 @@ The same actions are available per camera device in the automation editor
 PTZ actions only appear on cameras that support PTZ, and voice broadcast only
 on cameras with a speaker.
 
+## Presence by zone
+
+Draw an **alert zone** on the camera's detection page in Yunkan and it shows up
+here as an occupancy sensor on that camera's device, ready to be combined with
+your other sensors in an automation or a group. Detection and ignore zones only
+limit where Yunkan looks; they have no occupancy and get no sensor.
+
+- **Limit the zone's target types to person** if you want presence. With no
+  type selected, a cat or a car in the zone counts as occupied too.
+- A person is placed by the **bottom centre of their box**. Where furniture
+  hides the legs (a sofa, a desk), draw the zone generously.
+- The state is **unknown**, not clear, while the camera is offline or object
+  detection is off. Someone fully hidden from the camera does read as clear, so
+  give a "lights off" automation a few minutes of `for:`.
+- Requires the Pro tier and an **admin** account: the server does not list zones
+  to other accounts.
+
 ## Automations & notifications
 
 Each camera device exposes **device triggers** ("Person detected", "Vehicle
@@ -246,6 +267,9 @@ something.
   plane on port `23515`. Check port forwarding / the server's public address.
 - **Detection switch or voice broadcast fails** — check that your account is an
   admin and that the server is on the Pro tier.
+- **No zone sensors** — the zone must be of the *alert* type, the account an
+  admin and the server on the Pro tier. Diagnostics show under `zones` whether
+  the list could be read.
 - **A per-feature detection switch (face/plate/…) won't turn on** — the
   per-*camera* switches are overrides on top of the server-wide setting. You can
   turn a feature *off* for one camera, but a feature that is disabled server-wide

@@ -1,5 +1,22 @@
 # Changelog
 
+## Unreleased
+
+Presence by zone, without MQTT.
+
+- **Every alert zone you draw on a camera is now an occupancy sensor**, named
+  after the zone and attached to the camera's device. It changes the moment
+  someone enters or leaves, so you can combine it with your other sensors in
+  Home Assistant. Zones drawn, renamed or deleted in Yunkan are followed
+  automatically. Limit the zone's target types to person for a presence sensor.
+- **An unwatched zone reads as unknown, never as clear**, so an offline camera
+  or a stopped detector does not switch your lights off.
+- Needs the Pro tier and an admin account, and works with the servers already
+  out there; no server update is required.
+- **Fixed: someone leaving a zone no longer turns the Motion sensor on.** Zone
+  changes were mistaken for detections, which held Motion on for 30 seconds and
+  blanked the Last event sensor's details.
+
 ## 0.7.0
 
 Connecting no longer asks for your Yunkan password.
