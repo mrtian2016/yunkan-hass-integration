@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.8.2
 
 - **Fixed: every detection counted twice with Yunkan 1.0 servers.** They follow
   an event with the notification sent for it, which was taken for a second event:
