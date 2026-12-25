@@ -33,6 +33,7 @@ from .const import (
 )
 from .coordinator import YunkanCoordinator, signal_event
 from .entity import YunkanCameraEntity
+from .event_utils import is_update
 from .feature_gate import FeatureEntity, async_setup_feature_entities
 
 _LOGGER = logging.getLogger(__name__)
@@ -113,6 +114,11 @@ class YunkanLatestEventImage(YunkanCameraEntity, ImageEntity):
             return
         if self._category is not None and (
             EVENT_CATEGORY_MAP.get(event.get("event_type", "")) != self._category
+        ):
+            return
+        if is_update(event) and (
+            event.get("id") != self._event_id
+            or event["snapshot_url"] == self._snapshot_url
         ):
             return
         self._apply_event(event)

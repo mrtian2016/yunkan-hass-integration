@@ -36,7 +36,7 @@ from .const import (
 )
 from .coordinator import YunkanCoordinator, signal_event, signal_tracks
 from .entity import YunkanCameraEntity
-from .event_utils import event_attributes, parse_extra
+from .event_utils import event_attributes, is_update, parse_extra, updated_attributes
 from .feature_gate import FeatureEntity, async_setup_feature_entities
 
 _LOGGER = logging.getLogger(__name__)
@@ -126,7 +126,13 @@ class YunkanLastEventSensor(YunkanCameraEntity, SensorEntity):
         """Update the sensor when an event fires for this camera."""
         if event.get("camera_id") != self._camera_id:
             return
-        self._apply_event(event)
+        if is_update(event):
+            shown = self._attr_extra_state_attributes
+            if event.get("id") != shown.get("event_id"):
+                return
+            self._attr_extra_state_attributes = updated_attributes(shown, event)
+        else:
+            self._apply_event(event)
         self.async_write_ha_state()
 
     def _apply_event(self, event: dict[str, Any] | None) -> None:
@@ -206,6 +212,11 @@ class _YunkanRecognitionSensor(YunkanCameraEntity, SensorEntity):
             return
         value = parse_extra(event).get(self._extra_key)
         if not value:
+            return
+        # Names and plates are often only known from an update, so those count
+        # here, unless something was recognised in a later event already.
+        shown_id = self._attr_extra_state_attributes.get("event_id")
+        if is_update(event) and shown_id and (event.get("id") or 0) < shown_id:
             return
         self._attr_native_value = str(value)
         self._attr_extra_state_attributes = {

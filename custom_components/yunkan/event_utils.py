@@ -12,6 +12,29 @@ import json
 from typing import Any
 
 
+# Subtypes under which the server sends an event it has already sent once more,
+# because a detail arrived late: the AI summary, the plate, who it was. That can
+# be minutes after the fact, and for several old events at once.
+_UPDATE_SUBTYPES = frozenset(
+    {
+        "summary_updated",
+        "plate_updated",
+        "face_updated",
+        "pet_updated",
+        "identity_updated",
+    }
+)
+
+
+def is_update(event: dict[str, Any]) -> bool:
+    """Return whether this only adds detail to an event sent earlier.
+
+    Such a frame says nothing about what is in front of the camera now. It may
+    fill in what is shown for that same event, and must not count as a new one.
+    """
+    return event.get("event_subtype") in _UPDATE_SUBTYPES
+
+
 def parse_extra(event: dict[str, Any]) -> dict[str, Any]:
     """Return the event ``extra`` as a dict (it is delivered as a JSON string)."""
     raw = event.get("extra")
@@ -105,3 +128,12 @@ def event_attributes(event: dict[str, Any]) -> dict[str, Any]:
         attrs["title"] = event["title"]
 
     return {key: value for key, value in attrs.items() if value is not None}
+
+
+def updated_attributes(shown: dict[str, Any], event: dict[str, Any]) -> dict[str, Any]:
+    """Merge an update into the attributes already shown for its event.
+
+    The time stays as first sent. An update repeats it without the UTC offset,
+    which reads as hours off when the server is in another time zone.
+    """
+    return {**shown, **event_attributes(event), "event_time": shown.get("event_time")}

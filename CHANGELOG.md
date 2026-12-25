@@ -1,5 +1,23 @@
 # Changelog
 
+## Unreleased
+
+Late details no longer look like new detections.
+
+- **Fixed: Motion, Person, Vehicle and Animal turning on with nobody there.**
+  Yunkan sends an event again when its AI description, licence plate or identity
+  is ready, which can be minutes later and for several old events at once. Those
+  were taken for new detections. They now only complete the event they belong to.
+- **Fixed: Last event and the latest event image jumping back to an old event**
+  for the same reason.
+- **Someone leaving a zone no longer turns Motion on.** 0.8.0 fixed only part of
+  this.
+- **Device triggers fire once per event.** They used to fire again with every
+  added detail, so the same person could be announced several times. Details that
+  arrive later, licence plates and AI descriptions above all, are therefore not
+  in the trigger data any more: to act on a plate, use the Recognised plate
+  sensor as the trigger.
+
 ## 0.8.0
 
 Presence by zone, without MQTT.

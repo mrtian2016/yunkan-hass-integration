@@ -26,7 +26,7 @@ from homeassistant.helpers.typing import ConfigType
 
 from .const import DOMAIN, EVENT_CATEGORIES, EVENT_CATEGORY_MAP
 from .coordinator import signal_event
-from .event_utils import event_attributes
+from .event_utils import event_attributes, is_update
 
 TRIGGER_TYPES = {f"{category}_detected" for category in EVENT_CATEGORIES}
 
@@ -85,6 +85,9 @@ async def async_attach_trigger(
         if event.get("camera_id") != camera_id:
             return
         if EVENT_CATEGORY_MAP.get(event.get("event_type", "")) != category:
+            return
+        if is_update(event):
+            # Already fired for this event when it happened.
             return
         hass.async_run_hass_job(
             job,

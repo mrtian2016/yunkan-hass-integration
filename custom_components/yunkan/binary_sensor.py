@@ -37,9 +37,10 @@ from .const import (
     EVENT_CATEGORIES,
     EVENT_CATEGORY_MAP,
     EVENT_OFF_DELAY,
+    NOT_MOTION_EVENTS,
 )
 from .coordinator import YunkanCoordinator, signal_event, signal_tracks, signal_zones
-from .event_utils import event_attributes
+from .event_utils import event_attributes, is_update, updated_attributes
 from .entity import YunkanCameraEntity
 from .feature_gate import FeatureEntity, async_setup_feature_entities
 
@@ -190,7 +191,9 @@ class YunkanMotionSensor(YunkanCameraEntity, BinarySensorEntity):
         """Hold ON on any detection event for this camera."""
         if event.get("camera_id") != self._camera_id:
             return
-        if not event.get("event_type"):
+        if not event.get("event_type") or event["event_type"] in NOT_MOTION_EVENTS:
+            return
+        if is_update(event):
             return
         self._event_until = time.monotonic() + EVENT_OFF_DELAY
         self._cancel_off_timer()
@@ -270,6 +273,15 @@ class YunkanEventSensor(YunkanCameraEntity, BinarySensorEntity):
         if event.get("camera_id") != self._camera_id:
             return
         if EVENT_CATEGORY_MAP.get(event.get("event_type", "")) != self._category:
+            return
+        if is_update(event):
+            # Fill in the name, plate or summary of the event on show; the
+            # object itself may be long gone, so the state is left alone.
+            if event.get("id") == self._attr_extra_state_attributes.get("event_id"):
+                self._attr_extra_state_attributes = updated_attributes(
+                    self._attr_extra_state_attributes, event
+                )
+                self.async_write_ha_state()
             return
         self._attr_extra_state_attributes = event_attributes(event)
         self._event_until = time.monotonic() + EVENT_OFF_DELAY

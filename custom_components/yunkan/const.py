@@ -245,6 +245,20 @@ EVENT_CATEGORY_MAP: Final[dict[str, str]] = {
     "gesture": "gesture",
 }
 
+# Events that report an absence or the camera's own condition. They reach the
+# event stream like any other but are not something moving in the picture.
+NOT_MOTION_EVENTS: Final = frozenset(
+    {
+        "zone_leave",
+        "zone_empty",
+        "camera_offline",
+        "camera_online",
+        "illuminance_change",
+        "weather",
+        "weather_change",
+    }
+)
+
 # Which detection feature produces each category. A camera with the feature
 # switched off (server-wide or per camera) gets no entities for that category at
 # all — an occupancy sensor / snapshot image that can never fire is just noise.

@@ -2,11 +2,8 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterator
 import copy
-from types import SimpleNamespace
 from typing import Any
-from unittest.mock import AsyncMock, patch
 
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr, entity_registry as er
@@ -22,16 +19,7 @@ from custom_components.yunkan.api import (
 from custom_components.yunkan.const import DOMAIN
 from custom_components.yunkan.coordinator import YunkanCoordinator, signal_event
 
-CAMERA = {"id": "cam_1", "name": "Hall", "is_online": True, "detection_enabled": True}
-SOFA = {
-    "camera_id": "cam_1",
-    "zone_id": 3,
-    "zone_name": "Sofa",
-    "occupied": False,
-    "last_changed_at": "2026-12-24T10:00:00",
-}
-DOOR = {**SOFA, "zone_id": 4, "zone_name": "Door", "occupied": None}
-
+from .conftest import CAMERA, SOFA, Server, start_entry
 
 def _flip(occupied: bool, zone_id: int = 3, name: str = "Sofa") -> dict[str, Any]:
     """The frame both server generations put on /api/events/stream."""
@@ -47,72 +35,9 @@ def _flip(occupied: bool, zone_id: int = 3, name: str = "Sofa") -> dict[str, Any
     }
 
 
-class Server:
-    """A stand-in for the REST client, with the server's state on it."""
-
-    def __init__(self) -> None:
-        """Start with one camera carrying two alert zones."""
-        self.cameras = [copy.deepcopy(CAMERA)]
-        self.zones: list[dict[str, Any]] = [copy.deepcopy(SOFA), copy.deepcopy(DOOR)]
-        self.settings = {"detection.object.enabled": True}
-        self.zone_error: Exception | None = None
-        self.client = SimpleNamespace(
-            async_list_cameras=AsyncMock(side_effect=lambda: copy.deepcopy(self.cameras)),
-            async_license=AsyncMock(return_value={"is_pro": True}),
-            async_version=AsyncMock(return_value={}),
-            async_get_settings=AsyncMock(side_effect=lambda: dict(self.settings)),
-            async_zone_states=AsyncMock(side_effect=self._zone_states),
-        )
-
-    def _zone_states(self) -> list[dict[str, Any]]:
-        if self.zone_error is not None:
-            raise self.zone_error
-        return copy.deepcopy(self.zones)
-
-
-@pytest.fixture
-def server() -> Server:
-    """A server the test can rearrange between polls."""
-    return Server()
-
-
-@pytest.fixture
-def entry(hass: HomeAssistant, server: Server) -> Iterator[MockConfigEntry]:
-    """A config entry whose setup brings up only the binary sensor platform."""
-
-    async def _setup(hass: HomeAssistant, entry: MockConfigEntry) -> bool:
-        coordinator = YunkanCoordinator(hass, entry, server.client)
-        await coordinator.async_config_entry_first_refresh()
-        entry.runtime_data = coordinator
-        await hass.config_entries.async_forward_entry_setups(entry, ["binary_sensor"])
-        return True
-
-    async def _unload(hass: HomeAssistant, entry: MockConfigEntry) -> bool:
-        return await hass.config_entries.async_unload_platforms(entry, ["binary_sensor"])
-
-    entry = MockConfigEntry(domain=DOMAIN, entry_id="entry1", data={})
-    entry.add_to_hass(hass)
-    module = "custom_components.yunkan"
-    with (
-        patch(f"{module}.async_setup_entry", _setup),
-        patch(f"{module}.async_unload_entry", _unload),
-        patch(f"{module}.async_setup", AsyncMock(return_value=True)),
-        patch("homeassistant.setup.async_process_deps_reqs", AsyncMock()),
-        patch("homeassistant.config_entries.async_process_deps_reqs", AsyncMock()),
-        patch("homeassistant.setup._async_process_dependencies", AsyncMock(return_value=[])),
-    ):
-        yield entry
-
-
 @pytest.fixture(autouse=True)
 def _custom_integrations(enable_custom_integrations: None) -> None:
     """Let Home Assistant load custom_components from this repository."""
-
-
-async def _start(hass: HomeAssistant, entry: MockConfigEntry) -> YunkanCoordinator:
-    assert await hass.config_entries.async_setup(entry.entry_id)
-    await hass.async_block_till_done()
-    return entry.runtime_data
 
 
 async def _poll(hass: HomeAssistant, coordinator: YunkanCoordinator) -> None:
@@ -133,7 +58,7 @@ async def test_each_zone_is_an_occupancy_sensor_on_its_camera(
     hass: HomeAssistant, entry: MockConfigEntry
 ) -> None:
     """Zones carry their own name and hang off the camera's device."""
-    await _start(hass, entry)
+    await start_entry(hass, entry)
     assert (_state(hass, 3), _state(hass, 4)) == ("off", "unknown")
     registry = er.async_get(hass)
     entity_id = registry.async_get_entity_id("binary_sensor", DOMAIN, "entry1_zone_3")
@@ -148,7 +73,7 @@ async def test_a_push_flips_only_that_zone_and_nothing_else(
     hass: HomeAssistant, entry: MockConfigEntry
 ) -> None:
     """A flip is a state, not a detection: motion and last event stay put."""
-    coordinator = await _start(hass, entry)
+    coordinator = await start_entry(hass, entry)
     events: list[dict] = []
     async_dispatcher_connect(hass, signal_event("entry1"), events.append)
     coordinator.latest_events["cam_1"] = {"id": 7, "event_type": "person"}
@@ -171,7 +96,7 @@ async def test_zones_follow_the_server(
     hass: HomeAssistant, entry: MockConfigEntry, server: Server
 ) -> None:
     """Drawing, renaming and deleting a zone needs no reload."""
-    coordinator = await _start(hass, entry)
+    coordinator = await start_entry(hass, entry)
     server.zones = [
         {**SOFA, "zone_name": "Couch"},
         {**SOFA, "zone_id": 5, "zone_name": "Desk", "occupied": True},
@@ -191,7 +116,7 @@ async def test_a_push_from_a_new_zone_fetches_it(
     hass: HomeAssistant, entry: MockConfigEntry, server: Server
 ) -> None:
     """A freshly drawn zone does not have to wait for the next poll."""
-    coordinator = await _start(hass, entry)
+    coordinator = await start_entry(hass, entry)
     server.zones.append({**SOFA, "zone_id": 5, "zone_name": "Desk", "occupied": True})
     await coordinator._handle_event(_flip(True, zone_id=5, name="Desk"))
     await hass.async_block_till_done()
@@ -212,7 +137,7 @@ async def test_zone_deleted_while_home_assistant_was_down(
         registry.async_get_or_create(
             "binary_sensor", DOMAIN, unique_id, config_entry=entry
         )
-    await _start(hass, entry)
+    await start_entry(hass, entry)
     lookup = registry.async_get_entity_id
     assert lookup("binary_sensor", DOMAIN, "entry1_zone_77") is None
     assert lookup("binary_sensor", DOMAIN, "entry1_zone_3")
@@ -236,7 +161,7 @@ async def test_no_access_means_no_sensors_and_a_working_integration(
         "binary_sensor", DOMAIN, "entry1_zone_3", config_entry=entry
     )
     server.zone_error = error
-    coordinator = await _start(hass, entry)
+    coordinator = await start_entry(hass, entry)
     assert coordinator.last_update_success
     assert _state(hass, 4) is None
     assert registry.async_get_entity_id("binary_sensor", DOMAIN, "entry1_zone_3")
@@ -254,7 +179,7 @@ async def test_unknown_rather_than_clear_when_nothing_is_watching(
     hass: HomeAssistant, entry: MockConfigEntry, server: Server, camera: dict
 ) -> None:
     """An unwatched zone is not an empty one: lights must not go off over it."""
-    coordinator = await _start(hass, entry)
+    coordinator = await start_entry(hass, entry)
     server.cameras[0].update(camera)
     await _poll(hass, coordinator)
     assert _state(hass, 3) == "unknown"
@@ -264,7 +189,7 @@ async def test_disabled_camera_keeps_its_zone_sensors(
     hass: HomeAssistant, entry: MockConfigEntry, server: Server
 ) -> None:
     """A camera missing from a poll makes them unavailable, not gone."""
-    coordinator = await _start(hass, entry)
+    coordinator = await start_entry(hass, entry)
     server.cameras = []
     await _poll(hass, coordinator)
     assert _state(hass, 3) == "unavailable"

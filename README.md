@@ -250,7 +250,9 @@ limit where Yunkan looks; they have no occupancy and get no sensor.
 
 Each camera device exposes **device triggers** ("Person detected", "Vehicle
 detected", …) — pick one when creating an automation and select the camera. The
-trigger data includes the recognised name / licence plate.
+trigger data includes the recognised name if it is known by then. A trigger
+fires once per event, when it happens; licence plates and AI descriptions arrive
+later, so to act on a plate use the **Recognised plate** sensor instead.
 
 A ready-made notification blueprint is included. It is not auto-installed, so
 import it once by URL (My Home Assistant → Blueprints → Import, or **Settings →

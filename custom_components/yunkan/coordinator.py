@@ -37,6 +37,7 @@ from .const import (
     GLOBAL_DETECTION_SWITCHES,
     GLOBAL_FEATURE_SETTING_KEY,
 )
+from .event_utils import is_update
 from .sse import YunkanSSEClient
 from .tracks import YunkanTracksClient
 from .zones import ZONE_STATE_EVENT, ZoneTracker
@@ -354,7 +355,17 @@ class YunkanCoordinator(DataUpdateCoordinator[YunkanData]):
             # replace the camera's latest event (it also fires on *leaving*).
             self._handle_zone_state(event)
             return
-        self.latest_events[camera_id] = event
+        if is_update(event):
+            # Late detail for an earlier event: complete that event if it is
+            # still the latest one, but never bring an old one back.
+            latest = self.latest_events.get(camera_id)
+            if latest is not None and latest.get("id") == event.get("id"):
+                keep = ("event_time", "event_subtype")
+                latest.update(
+                    {k: v for k, v in event.items() if v is not None and k not in keep}
+                )
+        else:
+            self.latest_events[camera_id] = event
         self._dispatch_event(event)
 
     @callback
