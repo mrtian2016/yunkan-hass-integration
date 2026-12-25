@@ -13,12 +13,13 @@ from unittest.mock import MagicMock, patch
 
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers.dispatcher import async_dispatcher_connect
 import pytest
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.yunkan import device_trigger
 from custom_components.yunkan.const import DOMAIN
-from custom_components.yunkan.coordinator import YunkanCoordinator
+from custom_components.yunkan.coordinator import YunkanCoordinator, signal_event
 from custom_components.yunkan.image import YunkanLatestEventImage
 
 from .conftest import Server, start_entry
@@ -133,6 +134,30 @@ async def test_plate_known_only_from_an_update_is_still_recognised(
     await _send(hass, coordinator, plate(9, "AB128"))
     await _send(hass, coordinator, plate(7, "ZZ999"))
     assert _get(hass, "recognized_plate", "sensor").state == "AB128"
+
+
+async def test_a_notification_about_an_event_is_not_a_second_event(
+    hass: HomeAssistant, entry: MockConfigEntry
+) -> None:
+    """As sent by server 1.0.1 some 20 ms after the event it is about."""
+    coordinator = await start_entry(hass, entry)
+    fired: list[dict[str, Any]] = []
+    async_dispatcher_connect(hass, signal_event("entry1"), fired.append)
+    await _send(hass, coordinator, _event(9))
+    notice = {
+        "type": "app.notification",
+        "camera_id": "cam_1",
+        "camera_name": "Hall",
+        "event_id": 9,
+        "event_type": "person",
+        "snapshot_url": "/api/events/9/snapshot",
+        "message": "Hall · Person",
+        "ts": 1798181153746,
+    }
+    await _send(hass, coordinator, notice)
+    assert [event["id"] for event in fired] == [9]
+    assert _get(hass, "last_event", "sensor").attributes["event_id"] == 9
+    assert coordinator.latest_events["cam_1"]["id"] == 9
 
 
 @pytest.mark.parametrize("event_type", ["zone_leave", "zone_empty", "camera_offline"])

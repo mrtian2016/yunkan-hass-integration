@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- **Fixed: every detection counted twice with Yunkan 1.0 servers.** They follow
+  an event with the notification sent for it, which was taken for a second event:
+  device triggers fired twice and Last event lost its details.
+
 ## 0.8.1
 
 Late details no longer look like new detections.

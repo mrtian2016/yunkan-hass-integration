@@ -355,6 +355,10 @@ class YunkanCoordinator(DataUpdateCoordinator[YunkanData]):
             # replace the camera's latest event (it also fires on *leaving*).
             self._handle_zone_state(event)
             return
+        if event.get("id") is None:
+            # Not an event of its own but a message about one, such as the
+            # notification sent for it, which repeats the event's type.
+            return
         if is_update(event):
             # Late detail for an earlier event: complete that event if it is
             # still the latest one, but never bring an old one back.
